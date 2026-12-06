@@ -5,6 +5,8 @@ import { isValidSolanaAddress } from './prompt.js';
 
 dotenv.config();
 
+const TELEGRAM_MAX_MSG_LEN = 3800;
+
 /**
  * Escapes HTML characters for Telegram HTML parse mode
  */
@@ -18,7 +20,7 @@ export function escapeHtml(text) {
 }
 
 /**
- * Format scan result into a clean Telegram HTML message
+ * Format single pool scan result into a clean Telegram HTML message
  */
 export function formatTelegramMessage(resultItem, poolInfo) {
   const statusEmoji = resultItem.status === 'SUCCESS' ? '✅' : '❌';
@@ -50,6 +52,71 @@ export function formatTelegramMessage(resultItem, poolInfo) {
     ``,
     `🔗 <a href="${txUrl}">Solscan Tx</a> | <a href="${explorerUrl}">DexScreener</a>`
   ].join('\n');
+}
+
+/**
+ * Split an array of lines into Telegram-safe message chunks under TELEGRAM_MAX_MSG_LEN.
+ */
+function chunkLines(lines, maxLen = TELEGRAM_MAX_MSG_LEN) {
+  const chunks = [];
+  let current = '';
+
+  for (const line of lines) {
+    const candidate = current ? `${current}\n${line}` : line;
+    if (candidate.length > maxLen) {
+      if (current) chunks.push(current);
+      current = line;
+    } else {
+      current = candidate;
+    }
+  }
+
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+/**
+ * Format token scan result (Meteora pools + creator addresses) into one or more
+ * Telegram HTML messages respecting Telegram's message length limit.
+ */
+export function formatTokenScanMessages(scanResult) {
+  const { tokenAddress, pools, results, creators } = scanResult;
+
+  const lines = [
+    `🔍 <b>Meteora Token Pool Scan</b>`,
+    ``,
+    `🪙 <b>Token:</b> <code>${escapeHtml(tokenAddress)}</code>`,
+    `🏊 <b>Pools Found:</b> <b>${pools.length}</b>`,
+    `👤 <b>Unique Creators:</b> <b>${creators.length}</b>`,
+    ``
+  ];
+
+  if (creators.length > 0) {
+    lines.push(`<b>📋 Creator Addresses:</b>`);
+    creators.forEach((c, idx) => {
+      const poolLabel = c.count === 1 ? 'pool' : 'pools';
+      lines.push(`${idx + 1}. <code>${escapeHtml(c.address)}</code> (${c.count} ${poolLabel})`);
+    });
+    lines.push(``);
+  } else {
+    lines.push(`⚠️ <i>No creator addresses could be resolved.</i>`);
+    lines.push(``);
+  }
+
+  lines.push(`<b>🏊 Pools &amp; Creators:</b>`);
+  results.forEach((entry, idx) => {
+    const pair = escapeHtml(entry.pairName || 'Unknown');
+    const dex = escapeHtml(entry.dex || 'Meteora');
+    const poolAddr = escapeHtml(entry.poolAddress);
+    const creator = escapeHtml(entry.resultItem?.address_by || 'Unknown');
+    lines.push(
+      `${idx + 1}. <b>${pair}</b> (${dex})\n` +
+      `   📍 Pool: <code>${poolAddr}</code>\n` +
+      `   👤 Creator: <code>${creator}</code>`
+    );
+  });
+
+  return chunkLines(lines);
 }
 
 /**
@@ -105,7 +172,17 @@ export class TelegramBotClient {
     });
   }
 
-  async startPolling(onScanHandler) {
+  async deliverResponse(chatId, loadingMsg, text) {
+    if (loadingMsg && loadingMsg.ok && loadingMsg.result?.message_id) {
+      await this.editMessage(chatId, loadingMsg.result.message_id, text).catch(async () => {
+        await this.sendMessage(chatId, text);
+      });
+    } else {
+      await this.sendMessage(chatId, text);
+    }
+  }
+
+  async startPolling(handlers) {
     if (this.isRunning) return;
     this.isRunning = true;
     this.abortController = new AbortController();
@@ -142,7 +219,7 @@ export class TelegramBotClient {
             }
 
             if (update.message && update.message.text) {
-              await this.handleMessage(update.message, onScanHandler).catch(() => {});
+              await this.handleMessage(update.message, handlers).catch(() => {});
             }
           }
         }
@@ -161,7 +238,26 @@ export class TelegramBotClient {
     }
   }
 
-  async handleMessage(message, onScanHandler) {
+  async handlePoolCommand(chatId, target, onPoolScan) {
+    const loadingMsg = await this.sendMessage(chatId, `⏳ <i>Scanning pool <code>${escapeHtml(target)}</code>...</i>`);
+    try {
+      const result = await onPoolScan(target);
+      if (result && result.resultItem) {
+        const formatted = formatTelegramMessage(result.resultItem, result.poolInfo);
+        await this.deliverResponse(chatId, loadingMsg, formatted);
+      } else {
+        const failMsg = `❌ <b>Failed:</b> Genesis transaction not found for pool <code>${escapeHtml(target)}</code>.`;
+        await this.deliverResponse(chatId, loadingMsg, failMsg);
+      }
+    } catch (err) {
+      await this.sendMessage(chatId, `❌ <b>Error:</b> ${escapeHtml(err.message)}`);
+    }
+  }
+
+  async handleMessage(message, handlers) {
+    const onTokenScan = typeof handlers === 'function' ? handlers : handlers?.onTokenScan;
+    const onPoolScan = typeof handlers === 'function' ? handlers : handlers?.onPoolScan;
+
     const chatId = message.chat.id;
     const rawText = message.text ? message.text.trim() : '';
 
@@ -176,22 +272,24 @@ export class TelegramBotClient {
       const msg = [
         `🚀 <b>Solana Pool Explorer</b>`,
         ``,
-        `Type or send:`,
-        `<code>/scan &lt;pooladdress&gt;</code>`,
+        `<b>Available Commands:</b>`,
+        `<code>/scan &lt;tokenaddress&gt;</code> - Find all Meteora pools &amp; creators for a token`,
+        `<code>/pool &lt;pooladdress&gt;</code> - Find genesis transaction &amp; creator for a pool`,
         ``,
-        `<b>Example:</b>`,
-        `<code>/scan xg71xrhn7MEj5akrZGteuYeiTLbBzyNCpBn69bRYd5a</code>`
+        `<b>Examples:</b>`,
+        `<code>/scan JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN</code>`,
+        `<code>/pool xg71xrhn7MEj5akrZGteuYeiTLbBzyNCpBn69bRYd5a</code>`
       ].join('\n');
       await this.sendMessage(chatId, msg);
       return;
     }
 
-    // /scan <pooladdress>
-    if (cleanText.startsWith('/scan')) {
+    // /scan <tokenaddress>
+    if (cleanText === '/scan' || cleanText.startsWith('/scan ')) {
       const target = cleanText.replace(/^\/scan\s*/i, '').trim();
 
       if (!target) {
-        await this.sendMessage(chatId, `⚠️ <b>Warning: Pool address is required!</b>\n\nFormat: <code>/scan &lt;pooladdress&gt;</code>`);
+        await this.sendMessage(chatId, `⚠️ <b>Warning: Token address is required!</b>\n\nFormat: <code>/scan &lt;tokenaddress&gt;</code>`);
         return;
       }
 
@@ -200,28 +298,22 @@ export class TelegramBotClient {
         return;
       }
 
-      const loadingMsg = await this.sendMessage(chatId, `⏳ <i>Scanning pool <code>${escapeHtml(target)}</code>...</i>`);
+      const loadingMsg = await this.sendMessage(
+        chatId,
+        `⏳ <i>Fetching Meteora pools and creators for token <code>${escapeHtml(target)}</code>...</i>`
+      );
 
       try {
-        const result = await onScanHandler(target);
-        if (result && result.resultItem) {
-          const formatted = formatTelegramMessage(result.resultItem, result.poolInfo);
-          if (loadingMsg && loadingMsg.ok && loadingMsg.result?.message_id) {
-            await this.editMessage(chatId, loadingMsg.result.message_id, formatted).catch(async () => {
-              await this.sendMessage(chatId, formatted);
-            });
-          } else {
-            await this.sendMessage(chatId, formatted);
+        const result = await onTokenScan(target);
+        if (result && result.pools && result.pools.length > 0) {
+          const messages = formatTokenScanMessages(result);
+          await this.deliverResponse(chatId, loadingMsg, messages[0]);
+          for (let i = 1; i < messages.length; i++) {
+            await this.sendMessage(chatId, messages[i]);
           }
         } else {
-          const failMsg = `❌ <b>Failed:</b> Genesis transaction not found for pool <code>${escapeHtml(target)}</code>.`;
-          if (loadingMsg && loadingMsg.ok && loadingMsg.result?.message_id) {
-            await this.editMessage(chatId, loadingMsg.result.message_id, failMsg).catch(async () => {
-              await this.sendMessage(chatId, failMsg);
-            });
-          } else {
-            await this.sendMessage(chatId, failMsg);
-          }
+          const failMsg = `❌ <b>Failed:</b> No Meteora pools found for token <code>${escapeHtml(target)}</code>.`;
+          await this.deliverResponse(chatId, loadingMsg, failMsg);
         }
       } catch (err) {
         await this.sendMessage(chatId, `❌ <b>Error:</b> ${escapeHtml(err.message)}`);
@@ -229,33 +321,27 @@ export class TelegramBotClient {
       return;
     }
 
-    // Direct address pasted without /scan
-    if (isValidSolanaAddress(cleanText)) {
-      const loadingMsg = await this.sendMessage(chatId, `⏳ <i>Scanning pool <code>${escapeHtml(cleanText)}</code>...</i>`);
-      try {
-        const result = await onScanHandler(cleanText);
-        if (result && result.resultItem) {
-          const formatted = formatTelegramMessage(result.resultItem, result.poolInfo);
-          if (loadingMsg && loadingMsg.ok && loadingMsg.result?.message_id) {
-            await this.editMessage(chatId, loadingMsg.result.message_id, formatted).catch(async () => {
-              await this.sendMessage(chatId, formatted);
-            });
-          } else {
-            await this.sendMessage(chatId, formatted);
-          }
-        } else {
-          const failMsg = `❌ <b>Failed:</b> Genesis transaction not found for pool <code>${escapeHtml(cleanText)}</code>.`;
-          if (loadingMsg && loadingMsg.ok && loadingMsg.result?.message_id) {
-            await this.editMessage(chatId, loadingMsg.result.message_id, failMsg).catch(async () => {
-              await this.sendMessage(chatId, failMsg);
-            });
-          } else {
-            await this.sendMessage(chatId, failMsg);
-          }
-        }
-      } catch (err) {
-        await this.sendMessage(chatId, `❌ <b>Error:</b> ${escapeHtml(err.message)}`);
+    // /pool <pooladdress>
+    if (cleanText === '/pool' || cleanText.startsWith('/pool ')) {
+      const target = cleanText.replace(/^\/pool\s*/i, '').trim();
+
+      if (!target) {
+        await this.sendMessage(chatId, `⚠️ <b>Warning: Pool address is required!</b>\n\nFormat: <code>/pool &lt;pooladdress&gt;</code>`);
+        return;
       }
+
+      if (!isValidSolanaAddress(target)) {
+        await this.sendMessage(chatId, `❌ <b>Error:</b> Address <code>${escapeHtml(target)}</code> is not a valid Solana address.`);
+        return;
+      }
+
+      await this.handlePoolCommand(chatId, target, onPoolScan);
+      return;
+    }
+
+    // Direct address pasted without command prefix -> scan as pool
+    if (isValidSolanaAddress(cleanText)) {
+      await this.handlePoolCommand(chatId, cleanText, onPoolScan);
     }
   }
 }

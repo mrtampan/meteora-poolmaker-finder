@@ -20,9 +20,11 @@ export function isValidSolanaAddress(address) {
 
 /**
  * Starts interactive CLI command loop.
- * Users can type /scan <pooladdress>, /help, /clear, /exit
+ * Users can type /scan <tokenaddress>, /pool <pooladdress>, /help, /clear, /exit
  */
-export async function startInteractiveCli(onScan, options = {}) {
+export async function startInteractiveCli(handlers, options = {}) {
+  const onTokenScan = typeof handlers === 'function' ? handlers : handlers?.onTokenScan;
+  const onPoolScan = typeof handlers === 'function' ? handlers : handlers?.onPoolScan;
   const botUsername = options.botUsername || null;
   printWelcomeBanner(botUsername);
 
@@ -70,15 +72,14 @@ export async function startInteractiveCli(onScan, options = {}) {
         continue;
       }
 
-      // /scan command
-      if (line.startsWith('/scan')) {
+      // /scan <tokenaddress> command
+      if (line === '/scan' || line.startsWith('/scan ')) {
         const target = line.replace(/^\/scan\s*/i, '').trim();
 
-        // Warning if pooladdress is empty
         if (!target) {
-          console.log(pc.yellow('\n⚠️  Warning: Pool address is required!'));
-          console.log(pc.white('   Format: ') + pc.bold(pc.green('/scan <pooladdress>')));
-          console.log(pc.dim('   Example: ') + pc.cyan('/scan xg71xrhn7MEj5akrZGteuYeiTLbBzyNCpBn69bRYd5a\n'));
+          console.log(pc.yellow('\n⚠️  Warning: Token address is required!'));
+          console.log(pc.white('   Format: ') + pc.bold(pc.green('/scan <tokenaddress>')));
+          console.log(pc.dim('   Example: ') + pc.cyan('/scan JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN\n'));
           continue;
         }
 
@@ -89,18 +90,43 @@ export async function startInteractiveCli(onScan, options = {}) {
         }
 
         try {
-          await onScan(target);
+          await onTokenScan(target);
         } catch (err) {
-          console.error(pc.red(`\n❌ Error while scanning: ${err.message}\n`));
+          console.error(pc.red(`\n❌ Error while scanning token: ${err.message}\n`));
         }
         continue;
       }
 
-      // Direct address pasted without /scan prefix
-      if (isValidSolanaAddress(line)) {
-        console.log(pc.blue(`\nℹ️  Detected Solana address without /scan prefix, starting scan...`));
+      // /pool <pooladdress> command
+      if (line === '/pool' || line.startsWith('/pool ')) {
+        const target = line.replace(/^\/pool\s*/i, '').trim();
+
+        if (!target) {
+          console.log(pc.yellow('\n⚠️  Warning: Pool address is required!'));
+          console.log(pc.white('   Format: ') + pc.bold(pc.cyan('/pool <pooladdress>')));
+          console.log(pc.dim('   Example: ') + pc.cyan('/pool xg71xrhn7MEj5akrZGteuYeiTLbBzyNCpBn69bRYd5a\n'));
+          continue;
+        }
+
+        if (!isValidSolanaAddress(target)) {
+          console.log(pc.red(`\n❌ Error: Address '${target}' is not a valid Solana address!`));
+          console.log(pc.dim('   Solana address must be Base58 encoded (32-44 characters).\n'));
+          continue;
+        }
+
         try {
-          await onScan(line);
+          await onPoolScan(target);
+        } catch (err) {
+          console.error(pc.red(`\n❌ Error while scanning pool: ${err.message}\n`));
+        }
+        continue;
+      }
+
+      // Direct address pasted without command prefix
+      if (isValidSolanaAddress(line)) {
+        console.log(pc.blue(`\nℹ️  Detected Solana address without /pool prefix, starting pool scan...`));
+        try {
+          await onPoolScan(line);
         } catch (err) {
           console.error(pc.red(`\n❌ Error while scanning: ${err.message}\n`));
         }
@@ -109,7 +135,7 @@ export async function startInteractiveCli(onScan, options = {}) {
 
       // Unrecognized input
       console.log(pc.red(`\n❌ Invalid command: "${line}"`));
-      console.log(pc.yellow(`   Type `) + pc.bold(pc.green('/scan <pooladdress>')) + pc.yellow(` to scan a pool.`));
+      console.log(pc.yellow(`   Type `) + pc.bold(pc.green('/scan <tokenaddress>')) + pc.yellow(` or `) + pc.bold(pc.cyan('/pool <pooladdress>')) + pc.yellow(`.`));
       console.log(pc.dim(`   Type /help to view available commands.\n`));
     }
   } finally {

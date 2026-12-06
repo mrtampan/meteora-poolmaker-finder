@@ -3,19 +3,28 @@ import ora from 'ora';
 import pc from 'picocolors';
 import { createConnection } from './rpc.js';
 import { getPoolInfo } from './pool.js';
+import { fetchMeteoraPoolsByToken } from './meteora.js';
 import { fetchFirstTransaction } from './txFetcher.js';
-import { printPoolHeader, renderTable } from './ui.js';
+import {
+  printPoolHeader,
+  renderTable,
+  printTokenScanHeader,
+  renderTokenScanTable,
+  printCreatorSummary
+} from './ui.js';
 import { formatResultItem, saveStateData } from './exporter.js';
 import { isValidSolanaAddress } from './prompt.js';
 
+const TOKEN_SCAN_CONCURRENCY = 4;
+
 /**
- * Executes a scan for the given pool address:
+ * Executes a scan for a single pool address (/pool):
  * - Fetches pool metadata
  * - Fetches first genesis transaction
  * - Displays formatted terminal table
  * - Saves result to state-data.json
  */
-export async function executeScan(poolAddress, options = {}) {
+export async function executePoolScan(poolAddress, options = {}) {
   const targetAddress = (poolAddress || '').trim();
 
   if (!isValidSolanaAddress(targetAddress)) {
@@ -66,3 +75,121 @@ export async function executeScan(poolAddress, options = {}) {
 
   return { resultItem, poolInfo };
 }
+
+/**
+ * Executes a token scan (/scan):
+ * - Fetches all Meteora pool addresses for the given token address
+ * - Collects pool addresses and resolves each pool's creator via genesis transaction
+ * - Displays all pool creator addresses and saves valid records to state-data.json
+ */
+export async function executeTokenScan(tokenAddress, options = {}) {
+  const targetToken = (tokenAddress || '').trim();
+
+  if (!isValidSolanaAddress(targetToken)) {
+    console.log(pc.red(`\n❌ Error: Address '${targetToken}' is not a valid Solana address (Base58 32-44 characters).\n`));
+    return null;
+  }
+
+  const spinner = ora(`Fetching Meteora pools for token: ${targetToken}...`).start();
+
+  // 1. Collect all pool addresses from Meteora API
+  let pools;
+  try {
+    pools = await fetchMeteoraPoolsByToken(targetToken);
+  } catch (err) {
+    spinner.fail(`Failed to fetch pools from Meteora API: ${err.message}`);
+    return null;
+  }
+
+  if (!pools || pools.length === 0) {
+    spinner.fail(`No Meteora pools found for token: ${targetToken}`);
+    return null;
+  }
+
+  spinner.text = `Found ${pools.length} Meteora pool(s). Fetching pool creators (0/${pools.length})...`;
+
+  const connection = createConnection(options.rpc);
+  const results = new Array(pools.length);
+  let completed = 0;
+  let nextIndex = 0;
+
+  // 2. Resolve genesis transaction & creator for each collected pool with bounded concurrency
+  async function worker() {
+    while (nextIndex < pools.length) {
+      const idx = nextIndex++;
+      const pool = pools[idx];
+
+      let firstTx = null;
+      try {
+        firstTx = await fetchFirstTransaction(connection, pool.address);
+      } catch {
+        firstTx = null;
+      }
+
+      const resultItem = firstTx
+        ? formatResultItem(firstTx, pool)
+        : {
+            signature: 'N/A',
+            address_by: 'Not Found',
+            pair_name: pool.pairName || 'Unknown',
+            token_name: pool.baseToken?.name || pool.baseToken?.symbol || 'Unknown',
+            status: 'FAILED',
+            timeformatted: 'N/A'
+          };
+
+      results[idx] = {
+        poolAddress: pool.address,
+        dex: pool.dex,
+        pairName: pool.pairName,
+        resultItem
+      };
+
+      completed++;
+      spinner.text = `Found ${pools.length} Meteora pool(s). Fetching pool creators (${completed}/${pools.length})...`;
+    }
+  }
+
+  const workerCount = Math.min(TOKEN_SCAN_CONCURRENCY, pools.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+  spinner.succeed(`Resolved creators for ${pools.length} Meteora pool(s).`);
+
+  // 3. Aggregate unique creator addresses
+  const creatorMap = new Map();
+  for (const entry of results) {
+    const addr = entry.resultItem?.address_by;
+    if (!addr || addr === 'Unknown' || addr === 'Not Found') continue;
+
+    if (!creatorMap.has(addr)) {
+      creatorMap.set(addr, { address: addr, count: 0, pools: [] });
+    }
+    const creatorEntry = creatorMap.get(addr);
+    creatorEntry.count++;
+    creatorEntry.pools.push({
+      poolAddress: entry.poolAddress,
+      dex: entry.dex,
+      pairName: entry.pairName
+    });
+  }
+  const creators = Array.from(creatorMap.values());
+
+  // 4. Render terminal output
+  printTokenScanHeader(targetToken, pools.length, connection.rpcEndpoint);
+  console.log(renderTokenScanTable(results));
+  printCreatorSummary(creators);
+
+  // 5. Save valid records to state-data.json
+  const validItems = results
+    .map(r => r.resultItem)
+    .filter(item => item.signature && item.signature !== 'N/A');
+
+  if (validItems.length > 0) {
+    const outputFile = options.output || 'state-data.json';
+    const savedPath = saveStateData(validItems, outputFile);
+    console.log(pc.green(`✓ Saved ${validItems.length} pool record(s) to `) + pc.bold(savedPath) + '\n');
+  }
+
+  return { tokenAddress: targetToken, pools, results, creators };
+}
+
+export { executePoolScan as executeScan };

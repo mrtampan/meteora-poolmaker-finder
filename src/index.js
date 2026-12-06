@@ -5,56 +5,77 @@ import { Command } from 'commander';
 import pc from 'picocolors';
 import { startInteractiveCli } from './prompt.js';
 import { TelegramBotClient } from './telegram.js';
-import { executeScan } from './scanner.js';
+import { executePoolScan, executeTokenScan } from './scanner.js';
 
-export { executeScan };
+export { executePoolScan, executeTokenScan, executePoolScan as executeScan };
 
 const program = new Command();
 
 program
   .name('solana-pool-tx')
-  .description('Solana Pool First Transaction Explorer - Get pool genesis & creator data and save to state-data.json')
+  .description('Solana Pool First Transaction Explorer - Scan Meteora token pools or single pool genesis creators')
   .version('1.0.0');
 
 program
-  .argument('[args...]', 'Pool address or command like /scan <pooladdress>')
+  .argument('[args...]', 'Command like /scan <tokenaddress> or /pool <pooladdress>')
+  .option('-t, --token <address>', 'Specify token address for Meteora pool scan')
   .option('-p, --pool <address>', 'Specify pool address via option')
   .option('-o, --output <file>', 'JSON output file path', 'state-data.json')
   .option('-r, --rpc <url>', 'Custom Solana RPC URL (Alchemy, Helius, QuickNode, etc.)')
   .option('-d, --daemon', 'Run in background daemon mode (for PM2 / VPS)')
   .action(async (args, options) => {
+    let tokenTarget = options.token || null;
     let poolTarget = options.pool || null;
 
-    if (!poolTarget && args && args.length > 0) {
-      if (args[0] === '/scan') {
-        poolTarget = args[1] || null;
-        if (!poolTarget) {
-          console.log(pc.yellow('\n⚠️  Warning: Pool address is required!'));
-          console.log(pc.white('   Format: ') + pc.bold(pc.green('/scan <pooladdress>')));
-          console.log(pc.dim('   Example: ') + pc.cyan('node src/index.js /scan xg71xrhn7MEj5akrZGteuYeiTLbBzyNCpBn69bRYd5a\n'));
+    if (!tokenTarget && !poolTarget && args && args.length > 0) {
+      const cmd = args[0];
+
+      if (cmd === '/scan' || cmd.startsWith('/scan')) {
+        const rest = cmd === '/scan'
+          ? (args[1] || '')
+          : args.join(' ').replace(/^\/scan\s*/i, '').trim();
+        tokenTarget = rest || null;
+
+        if (!tokenTarget) {
+          console.log(pc.yellow('\n⚠️  Warning: Token address is required!'));
+          console.log(pc.white('   Format: ') + pc.bold(pc.green('/scan <tokenaddress>')));
+          console.log(pc.dim('   Example: ') + pc.cyan('node src/index.js /scan JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN\n'));
           process.exit(1);
         }
-      } else if (args[0].startsWith('/scan')) {
-        const rest = args.join(' ').replace(/^\/scan\s*/i, '').trim();
+      } else if (cmd === '/pool' || cmd.startsWith('/pool')) {
+        const rest = cmd === '/pool'
+          ? (args[1] || '')
+          : args.join(' ').replace(/^\/pool\s*/i, '').trim();
         poolTarget = rest || null;
+
         if (!poolTarget) {
           console.log(pc.yellow('\n⚠️  Warning: Pool address is required!'));
-          console.log(pc.white('   Format: ') + pc.bold(pc.green('/scan <pooladdress>')));
-          console.log(pc.dim('   Example: ') + pc.cyan('node src/index.js /scan xg71xrhn7MEj5akrZGteuYeiTLbBzyNCpBn69bRYd5a\n'));
+          console.log(pc.white('   Format: ') + pc.bold(pc.cyan('/pool <pooladdress>')));
+          console.log(pc.dim('   Example: ') + pc.cyan('node src/index.js /pool xg71xrhn7MEj5akrZGteuYeiTLbBzyNCpBn69bRYd5a\n'));
           process.exit(1);
         }
       } else {
-        poolTarget = args[0];
+        poolTarget = cmd;
       }
     }
 
-    // If pool target is supplied via CLI args/flag, execute directly
+    // Execute direct CLI command if token or pool target was provided
+    if (tokenTarget) {
+      const res = await executeTokenScan(tokenTarget, options);
+      process.exit(res ? 0 : 1);
+    }
+
     if (poolTarget) {
-      const res = await executeScan(poolTarget, options);
+      const res = await executePoolScan(poolTarget, options);
       process.exit(res ? 0 : 1);
     }
 
     const isDaemon = Boolean(options.daemon || process.env.pm_id !== undefined || process.env.PM2_HOME !== undefined);
+
+    const scanHandlers = {
+      onTokenScan: async (target) => executeTokenScan(target, options),
+      onPoolScan: async (target) => executePoolScan(target, options)
+    };
 
     // Optional background Telegram Bot listener if TELEGRAM_TOKEN is set
     let tgBot = null;
@@ -66,9 +87,7 @@ program
         });
         const me = await tgBot.getMe();
         botUsername = me.username;
-        tgBot.startPolling(async (target) => {
-          return await executeScan(target, options);
-        });
+        tgBot.startPolling(scanHandlers);
       } catch (err) {
         console.warn(pc.yellow(`[Telegram Warning] Could not connect Telegram bot (${err.message})`));
       }
@@ -81,12 +100,12 @@ program
       console.log(pc.bold(pc.cyan('='.repeat(72))));
       if (botUsername) {
         console.log(`  ✓ Telegram Bot : ${pc.green(pc.bold('@' + botUsername))}`);
-        console.log(`  ✓ Status       : ${pc.green('Online and listening for /scan commands')}`);
+        console.log(`  ✓ Status       : ${pc.green('Online and listening for /scan & /pool commands')}`);
       } else {
         console.log(`  ⚠️ Telegram Bot : ${pc.yellow('Disabled (Set TELEGRAM_TOKEN in .env to enable)')}`);
       }
       console.log(pc.cyan('-'.repeat(72)) + '\n');
-      console.log(pc.dim('[PM2] Service is running in background. Stop with pm2 stop solana-pool-bot\n'));
+      console.log(pc.dim('[PM2] Service is running in background. Stop with pm2 stop meteora-poolmaker-finder\n'));
 
       // Keep process alive and handle graceful shutdown
       await new Promise((resolve) => {
@@ -103,9 +122,7 @@ program
 
     // Otherwise, start interactive command mode (default for local npm start)
     try {
-      await startInteractiveCli(async (target) => {
-        return await executeScan(target, options);
-      }, { botUsername });
+      await startInteractiveCli(scanHandlers, { botUsername });
     } finally {
       if (tgBot) {
         tgBot.stopPolling();

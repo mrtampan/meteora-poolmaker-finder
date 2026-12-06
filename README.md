@@ -7,7 +7,7 @@ A modern, concise Node.js CLI & Telegram Console tool to extract the **first gen
 ## 🌟 Key Features
 
 - 🎯 **Pool Genesis Transaction Detection**: Finds the very first on-chain transaction that initialized the pool on Solana.
-- 💬 **Telegram Console Support**: Send commands directly from Telegram (`/scan <pooladdress>`, `/help`, `/start`).
+- 💬 **Telegram Console Support**: Send commands directly from Telegram (`/scan <tokenaddress>`, `/pool <pooladdress>`, `/help`, `/start`).
 - 💾 **Auto-Save to `state-data.json`**: Automatically saves and updates pool records in `state-data.json`.
 - 🧹 **Clean & Focused Output**: Extracts only essential data fields:
   1. `signature`: Initial creation transaction hash
@@ -52,22 +52,24 @@ A modern, concise Node.js CLI & Telegram Console tool to extract the **first gen
 npm start
 ```
 
-### Simple Command (Terminal or Telegram):
+### Simple Commands (Terminal or Telegram):
 Type or send:
 ```text
-/scan <pooladdress>
+/scan <tokenaddress>
+/pool <pooladdress>
 ```
-Example:
+Examples:
 ```text
-/scan xg71xrhn7MEj5akrZGteuYeiTLbBzyNCpBn69bRYd5a
+/scan JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN
+/pool xg71xrhn7MEj5akrZGteuYeiTLbBzyNCpBn69bRYd5a
 ```
 
-*(Note: Pool address is required. If empty, a warning will be displayed).*
+*(Note: Address is required. If empty, a warning will be displayed).*
 
 ---
 
 ### Telegram Setup (Optional)
-If you configure `TELEGRAM_TOKEN` (and optional `TELEGRAM_CHAT_ID`) in `.env`, `npm start` will automatically listen for `/scan <pooladdress>` from your Telegram bot at the same time:
+If you configure `TELEGRAM_TOKEN` (and optional `TELEGRAM_CHAT_ID`) in `.env`, `npm start` will automatically listen for `/scan <tokenaddress>` and `/pool <pooladdress>` from your Telegram bot at the same time:
 1. Set token in `.env`:
    ```env
    TELEGRAM_TOKEN="your_bot_token"
@@ -76,7 +78,8 @@ If you configure `TELEGRAM_TOKEN` (and optional `TELEGRAM_CHAT_ID`) in `.env`, `
 2. Run `npm start`.
 3. In Telegram, simply send:
    ```text
-   /scan <pooladdress>
+   /scan <tokenaddress>
+   /pool <pooladdress>
    ```
 
 ---
@@ -84,7 +87,8 @@ If you configure `TELEGRAM_TOKEN` (and optional `TELEGRAM_CHAT_ID`) in `.env`, `
 ### Direct CLI Command
 You can also run a scan directly from the terminal without entering the interactive prompt:
 ```bash
-node src/index.js /scan xg71xrhn7MEj5akrZGteuYeiTLbBzyNCpBn69bRYd5a
+node src/index.js /scan JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN
+node src/index.js /pool xg71xrhn7MEj5akrZGteuYeiTLbBzyNCpBn69bRYd5a
 ```
 
 ---
