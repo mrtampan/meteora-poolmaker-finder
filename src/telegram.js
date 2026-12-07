@@ -182,6 +182,14 @@ export class TelegramBotClient {
     }
   }
 
+  async deliverMessages(chatId, loadingMsg, messages) {
+    if (!Array.isArray(messages) || messages.length === 0) return;
+    await this.deliverResponse(chatId, loadingMsg, messages[0]);
+    for (let i = 1; i < messages.length; i++) {
+      await this.sendMessage(chatId, messages[i]);
+    }
+  }
+
   async startPolling(handlers) {
     if (this.isRunning) return;
     this.isRunning = true;
@@ -238,6 +246,26 @@ export class TelegramBotClient {
     }
   }
 
+  async handleScanCommand(chatId, target, onTokenScan) {
+    const loadingMsg = await this.sendMessage(
+      chatId,
+      `⏳ <i>Fetching Meteora pools and creators for token <code>${escapeHtml(target)}</code>...</i>`
+    );
+
+    try {
+      const result = await onTokenScan(target);
+      if (result && result.pools && result.pools.length > 0) {
+        const messages = formatTokenScanMessages(result);
+        await this.deliverMessages(chatId, loadingMsg, messages);
+      } else {
+        const failMsg = `❌ <b>Failed:</b> No Meteora pools found for token <code>${escapeHtml(target)}</code>.`;
+        await this.deliverResponse(chatId, loadingMsg, failMsg);
+      }
+    } catch (err) {
+      await this.deliverResponse(chatId, loadingMsg, `❌ <b>Error:</b> ${escapeHtml(err.message)}`);
+    }
+  }
+
   async handlePoolCommand(chatId, target, onPoolScan) {
     const loadingMsg = await this.sendMessage(chatId, `⏳ <i>Scanning pool <code>${escapeHtml(target)}</code>...</i>`);
     try {
@@ -250,7 +278,43 @@ export class TelegramBotClient {
         await this.deliverResponse(chatId, loadingMsg, failMsg);
       }
     } catch (err) {
-      await this.sendMessage(chatId, `❌ <b>Error:</b> ${escapeHtml(err.message)}`);
+      await this.deliverResponse(chatId, loadingMsg, `❌ <b>Error:</b> ${escapeHtml(err.message)}`);
+    }
+  }
+
+  async handleAddressCheck(chatId, target, { onTokenScan, onPoolScan }) {
+    const loadingMsg = await this.sendMessage(
+      chatId,
+      `⏳ <i>Checking address <code>${escapeHtml(target)}</code>...</i>`
+    );
+
+    try {
+      let tokenResult = null;
+      if (onTokenScan) {
+        try {
+          tokenResult = await onTokenScan(target);
+        } catch {
+          tokenResult = null;
+        }
+      }
+
+      if (tokenResult && tokenResult.pools && tokenResult.pools.length > 0) {
+        const messages = formatTokenScanMessages(tokenResult);
+        await this.deliverMessages(chatId, loadingMsg, messages);
+        return;
+      }
+
+      const poolResult = onPoolScan ? await onPoolScan(target) : null;
+      if (poolResult && poolResult.resultItem) {
+        const formatted = formatTelegramMessage(poolResult.resultItem, poolResult.poolInfo);
+        await this.deliverResponse(chatId, loadingMsg, formatted);
+        return;
+      }
+
+      const failMsg = `❌ <b>Failed:</b> No Meteora pools or genesis transaction found for <code>${escapeHtml(target)}</code>.`;
+      await this.deliverResponse(chatId, loadingMsg, failMsg);
+    } catch (err) {
+      await this.deliverResponse(chatId, loadingMsg, `❌ <b>Error:</b> ${escapeHtml(err.message)}`);
     }
   }
 
@@ -275,6 +339,7 @@ export class TelegramBotClient {
         `<b>Available Commands:</b>`,
         `<code>/scan &lt;tokenaddress&gt;</code> - Find all Meteora pools &amp; creators for a token`,
         `<code>/pool &lt;pooladdress&gt;</code> - Find genesis transaction &amp; creator for a pool`,
+        `<code>&lt;address&gt;</code> - Auto-check address (token pools or pool genesis)`,
         ``,
         `<b>Examples:</b>`,
         `<code>/scan JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN</code>`,
@@ -298,26 +363,7 @@ export class TelegramBotClient {
         return;
       }
 
-      const loadingMsg = await this.sendMessage(
-        chatId,
-        `⏳ <i>Fetching Meteora pools and creators for token <code>${escapeHtml(target)}</code>...</i>`
-      );
-
-      try {
-        const result = await onTokenScan(target);
-        if (result && result.pools && result.pools.length > 0) {
-          const messages = formatTokenScanMessages(result);
-          await this.deliverResponse(chatId, loadingMsg, messages[0]);
-          for (let i = 1; i < messages.length; i++) {
-            await this.sendMessage(chatId, messages[i]);
-          }
-        } else {
-          const failMsg = `❌ <b>Failed:</b> No Meteora pools found for token <code>${escapeHtml(target)}</code>.`;
-          await this.deliverResponse(chatId, loadingMsg, failMsg);
-        }
-      } catch (err) {
-        await this.sendMessage(chatId, `❌ <b>Error:</b> ${escapeHtml(err.message)}`);
-      }
+      await this.handleScanCommand(chatId, target, onTokenScan);
       return;
     }
 
@@ -339,9 +385,9 @@ export class TelegramBotClient {
       return;
     }
 
-    // Direct address pasted without command prefix -> scan as pool
+    // Direct address pasted without /scan or /pool prefix -> auto-check token or pool
     if (isValidSolanaAddress(cleanText)) {
-      await this.handlePoolCommand(chatId, cleanText, onPoolScan);
+      await this.handleAddressCheck(chatId, cleanText, { onTokenScan, onPoolScan });
     }
   }
 }
