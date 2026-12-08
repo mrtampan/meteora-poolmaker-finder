@@ -1,7 +1,7 @@
 // src/telegram.js
 import dotenv from 'dotenv';
 import pc from 'picocolors';
-import { isValidSolanaAddress } from './prompt.js';
+import { isValidSolanaAddress, isValidGmgnUrl, decodeGmgnUrl } from './prompt.js';
 
 dotenv.config();
 
@@ -337,9 +337,9 @@ export class TelegramBotClient {
         `🚀 <b>Solana Pool Explorer</b>`,
         ``,
         `<b>Available Commands:</b>`,
-        `<code>/scan &lt;tokenaddress&gt;</code> - Find all Meteora pools &amp; creators for a token`,
+        `<code>/scan &lt;tokenaddress&gt;</code> - Find all Meteora pools &amp; creators for a token (supports GMGN URL)`,
         `<code>/pool &lt;pooladdress&gt;</code> - Find genesis transaction &amp; creator for a pool`,
-        `<code>&lt;address&gt;</code> - Auto-check address (token pools or pool genesis)`,
+        `<code>&lt;address|gmgn_url&gt;</code> - Auto-check address or decode GMGN token URL`,
         ``,
         `<b>Examples:</b>`,
         `<code>/scan JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN</code>`,
@@ -351,15 +351,17 @@ export class TelegramBotClient {
 
     // /scan <tokenaddress>
     if (cleanText === '/scan' || cleanText.startsWith('/scan ')) {
-      const target = cleanText.replace(/^\/scan\s*/i, '').trim();
+      const rawTarget = cleanText.replace(/^\/scan\s*/i, '').trim();
 
-      if (!target) {
+      if (!rawTarget) {
         await this.sendMessage(chatId, `⚠️ <b>Warning: Token address is required!</b>\n\nFormat: <code>/scan &lt;tokenaddress&gt;</code>`);
         return;
       }
 
+      const target = decodeGmgnUrl(rawTarget) || rawTarget;
+
       if (!isValidSolanaAddress(target)) {
-        await this.sendMessage(chatId, `❌ <b>Error:</b> Address <code>${escapeHtml(target)}</code> is not a valid Solana address.`);
+        await this.sendMessage(chatId, `❌ <b>Error:</b> Address <code>${escapeHtml(rawTarget)}</code> is not a valid Solana address.`);
         return;
       }
 
@@ -382,6 +384,12 @@ export class TelegramBotClient {
       }
 
       await this.handlePoolCommand(chatId, target, onPoolScan);
+      return;
+    }
+
+    // GMGN URL pasted without /scan prefix -> decode token address and run token scan
+    if (isValidGmgnUrl(cleanText)) {
+      await this.handleScanCommand(chatId, decodeGmgnUrl(cleanText), onTokenScan);
       return;
     }
 

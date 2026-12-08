@@ -16,7 +16,7 @@ export function printWelcomeBanner(botUsername = null) {
   }
   console.log(pc.cyan('-'.repeat(72)));
   console.log(pc.white('  Type a command in terminal or Telegram:'));
-  console.log(`    ${pc.bold(pc.green('/scan <tokenaddress>'))}  ${pc.white('- Scan Meteora pools for a token & list creators')}`);
+  console.log(`    ${pc.bold(pc.green('/scan <tokenaddress>'))}  ${pc.white('- Scan Meteora pools for a token (or GMGN URL) & list creators')}`);
   console.log(`    ${pc.bold(pc.cyan('/pool <pooladdress>'))}   ${pc.white('- Scan initial genesis transaction & pool creator')}`);
   console.log(`    ${pc.bold(pc.blue('/help'))}                 ${pc.dim('- Show command guide')}`);
   console.log(`    ${pc.bold(pc.magenta('/clear'))}                ${pc.dim('- Clear terminal screen')}`);
@@ -29,8 +29,8 @@ export function printWelcomeBanner(botUsername = null) {
  */
 export function printHelp() {
   console.log('\n' + pc.bold(pc.cyan('Command Guide:')));
-  console.log(`  ${pc.bold(pc.green('/scan <tokenaddress>'))}`);
-  console.log(`      Fetch all Meteora pools for a token mint address and list their creators.`);
+  console.log(`  ${pc.bold(pc.green('/scan <tokenaddress|gmgn_url>'))}`);
+  console.log(`      Fetch all Meteora pools for a token mint address (or GMGN token URL) and list their creators.`);
   console.log(`      Valid genesis results are saved to ${pc.bold('state-data.json')}.`);
   console.log(`      Example: ${pc.dim('/scan JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN')}\n`);
   console.log(`  ${pc.bold(pc.cyan('/pool <pooladdress>'))}`);

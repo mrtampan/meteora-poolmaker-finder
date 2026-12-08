@@ -13,7 +13,7 @@ import {
   printCreatorSummary
 } from './ui.js';
 import { formatResultItem, saveStateData } from './exporter.js';
-import { isValidSolanaAddress } from './prompt.js';
+import { isValidSolanaAddress, decodeGmgnUrl } from './prompt.js';
 
 const TOKEN_SCAN_CONCURRENCY = 4;
 
@@ -83,10 +83,16 @@ export async function executePoolScan(poolAddress, options = {}) {
  * - Displays all pool creator addresses and saves valid records to state-data.json
  */
 export async function executeTokenScan(tokenAddress, options = {}) {
-  const targetToken = (tokenAddress || '').trim();
+  const rawInput = (tokenAddress || '').trim();
+  const decodedFromUrl = decodeGmgnUrl(rawInput);
+  const targetToken = decodedFromUrl || rawInput;
+
+  if (decodedFromUrl) {
+    console.log(pc.blue(`\nℹ️  Decoded GMGN URL -> Token Address: `) + pc.bold(pc.cyan(decodedFromUrl)));
+  }
 
   if (!isValidSolanaAddress(targetToken)) {
-    console.log(pc.red(`\n❌ Error: Address '${targetToken}' is not a valid Solana address (Base58 32-44 characters).\n`));
+    console.log(pc.red(`\n❌ Error: Address '${rawInput}' is not a valid Solana address (Base58 32-44 characters).\n`));
     return null;
   }
 
