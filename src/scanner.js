@@ -10,12 +10,14 @@ import {
   renderTable,
   printTokenScanHeader,
   renderTokenScanTable,
-  printCreatorSummary
+  printCreatorSummary,
+  formatUsd
 } from './ui.js';
 import { formatResultItem, saveStateData } from './exporter.js';
 import { isValidSolanaAddress, decodeGmgnUrl } from './prompt.js';
 
 const TOKEN_SCAN_CONCURRENCY = 4;
+const DEFAULT_MIN_TVL = 10_000;
 
 /**
  * Executes a scan for a single pool address (/pool):
@@ -99,16 +101,44 @@ export async function executeTokenScan(tokenAddress, options = {}) {
   const spinner = ora(`Fetching Meteora pools for token: ${targetToken}...`).start();
 
   // 1. Collect all pool addresses from Meteora API
-  let pools;
+  let allPools;
   try {
-    pools = await fetchMeteoraPoolsByToken(targetToken);
+    allPools = await fetchMeteoraPoolsByToken(targetToken);
   } catch (err) {
     spinner.fail(`Failed to fetch pools from Meteora API: ${err.message}`);
     return null;
   }
 
-  if (!pools || pools.length === 0) {
+  if (!allPools || allPools.length === 0) {
     spinner.fail(`No Meteora pools found for token: ${targetToken}`);
+    return null;
+  }
+
+  // 1b. Apply minimum TVL filter (options.tvl, in USD; default DEFAULT_MIN_TVL, 0 disables)
+  let minTvl = options.tvl;
+  let hasTvlFilter;
+  if (minTvl === undefined || minTvl === null) {
+    minTvl = DEFAULT_MIN_TVL;
+    hasTvlFilter = true;
+  } else {
+    minTvl = Number(minTvl);
+    hasTvlFilter = Number.isFinite(minTvl) && minTvl > 0;
+  }
+
+  let pools = allPools;
+  let skippedTvlCount = 0;
+
+  if (hasTvlFilter) {
+    pools = allPools.filter(p => typeof p.tvl === 'number' && p.tvl >= minTvl);
+    skippedTvlCount = allPools.length - pools.length;
+    spinner.text = `Min TVL filter: >= ${formatUsd(minTvl)} -> ${pools.length}/${allPools.length} pool(s) passed`;
+  }
+
+  if (pools.length === 0) {
+    spinner.fail(
+      `No Meteora pools with TVL >= ${formatUsd(minTvl)} for token: ${targetToken} ` +
+      `(found ${allPools.length} pool(s) in total)`
+    );
     return null;
   }
 
@@ -147,6 +177,7 @@ export async function executeTokenScan(tokenAddress, options = {}) {
         poolAddress: pool.address,
         dex: pool.dex,
         pairName: pool.pairName,
+        tvl: typeof pool.tvl === 'number' ? pool.tvl : null,
         resultItem
       };
 
@@ -158,7 +189,10 @@ export async function executeTokenScan(tokenAddress, options = {}) {
   const workerCount = Math.min(TOKEN_SCAN_CONCURRENCY, pools.length);
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
-  spinner.succeed(`Resolved creators for ${pools.length} Meteora pool(s).`);
+  spinner.succeed(
+    `Resolved creators for ${pools.length} Meteora pool(s).` +
+    (hasTvlFilter && skippedTvlCount > 0 ? ` (${skippedTvlCount} pool(s) skipped by min TVL filter)` : '')
+  );
 
   // 3. Aggregate unique creator addresses
   const creatorMap = new Map();
@@ -180,7 +214,11 @@ export async function executeTokenScan(tokenAddress, options = {}) {
   const creators = Array.from(creatorMap.values());
 
   // 4. Render terminal output
-  printTokenScanHeader(targetToken, pools.length, connection.rpcEndpoint);
+  printTokenScanHeader(targetToken, pools.length, connection.rpcEndpoint, {
+    minTvl: hasTvlFilter ? minTvl : null,
+    totalFound: allPools.length,
+    skipped: skippedTvlCount
+  });
   console.log(renderTokenScanTable(results));
   printCreatorSummary(creators);
 

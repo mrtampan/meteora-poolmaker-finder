@@ -1,15 +1,23 @@
 #!/usr/bin/env node
 
 // src/index.js
-import { Command } from 'commander';
+import { Command, InvalidArgumentError } from 'commander';
 import pc from 'picocolors';
-import { startInteractiveCli } from './prompt.js';
+import { startInteractiveCli, extractTvlOption } from './prompt.js';
 import { TelegramBotClient } from './telegram.js';
 import { executePoolScan, executeTokenScan } from './scanner.js';
 
 export { executePoolScan, executeTokenScan, executePoolScan as executeScan };
 
 const program = new Command();
+
+function parseTvlOption(value) {
+  const parsed = extractTvlOption(`tvl=${value}`).minTvl;
+  if (parsed === null) {
+    throw new InvalidArgumentError('Invalid TVL value. Example: 500, 1k, 1.5m');
+  }
+  return parsed;
+}
 
 program
   .name('solana-pool-tx')
@@ -20,9 +28,10 @@ program
   .argument('[args...]', 'Command like /scan <tokenaddress> or /pool <pooladdress>')
   .option('-t, --token <address>', 'Specify token address for Meteora pool scan')
   .option('-p, --pool <address>', 'Specify pool address via option')
-  .option('-o, --output <file>', 'JSON output file path', 'state-data.json')
-  .option('-r, --rpc <url>', 'Custom Solana RPC URL (Alchemy, Helius, QuickNode, etc.)')
-  .option('-d, --daemon', 'Run in background daemon mode (for PM2 / VPS)')
+    .option('-o, --output <file>', 'JSON output file path', 'state-data.json')
+    .option('-r, --rpc <url>', 'Custom Solana RPC URL (Alchemy, Helius, QuickNode, etc.)')
+    .option('--tvl <usd>', 'Minimum pool TVL in USD for /scan (default 10k, 0 disables; supports k/m/b)', parseTvlOption)
+    .option('-d, --daemon', 'Run in background daemon mode (for PM2 / VPS)')
   .action(async (args, options) => {
     let tokenTarget = options.token || null;
     let poolTarget = options.pool || null;
@@ -73,8 +82,8 @@ program
     const isDaemon = Boolean(options.daemon || process.env.pm_id !== undefined || process.env.PM2_HOME !== undefined);
 
     const scanHandlers = {
-      onTokenScan: async (target) => executeTokenScan(target, options),
-      onPoolScan: async (target) => executePoolScan(target, options)
+      onTokenScan: async (target, extraOptions = {}) => executeTokenScan(target, { ...options, ...extraOptions }),
+      onPoolScan: async (target, extraOptions = {}) => executePoolScan(target, { ...options, ...extraOptions })
     };
 
     // Optional background Telegram Bot listener if TELEGRAM_TOKEN is set

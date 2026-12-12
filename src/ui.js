@@ -30,9 +30,11 @@ export function printWelcomeBanner(botUsername = null) {
 export function printHelp() {
   console.log('\n' + pc.bold(pc.cyan('Command Guide:')));
   console.log(`  ${pc.bold(pc.green('/scan <tokenaddress|gmgn_url>'))}`);
-  console.log(`      Fetch all Meteora pools for a token mint address (or GMGN token URL) and list their creators.`);
+  console.log(`      Fetch all Meteora pools for a token mint address (or GMGN URL) and list their creators.`);
+  console.log(`      Optional minimum TVL filter: ${pc.bold('--tvl=<usd>')} or ${pc.bold('tvl <usd>')} (supports k/m/b suffix).`);
+  console.log(`      Default min TVL is ${pc.bold('$10K')}; use ${pc.bold('--tvl 0')} to scan all pools.`);
   console.log(`      Valid genesis results are saved to ${pc.bold('state-data.json')}.`);
-  console.log(`      Example: ${pc.dim('/scan JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN')}\n`);
+  console.log(`      Example: ${pc.dim('/scan JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --tvl 1k')}\n`);
   console.log(`  ${pc.bold(pc.cyan('/pool <pooladdress>'))}`);
   console.log(`      Scan a single Solana pool address to find its genesis transaction and creator.`);
   console.log(`      Scan results are automatically saved to ${pc.bold('state-data.json')}.`);
@@ -102,14 +104,29 @@ export function renderTable(transactions, poolInfo = null) {
 }
 
 /**
+ * Formats a USD value in compact notation (e.g. $1.2K, $45.6K, $3.1M).
+ */
+export function formatUsd(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'N/A';
+  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(2)}B`;
+  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}M`;
+  if (value >= 1_000) return `$${(value / 1_000).toFixed(1)}K`;
+  return `$${value.toFixed(2)}`;
+}
+
+/**
  * Print header for token scan results
  */
-export function printTokenScanHeader(tokenAddress, poolCount, rpcEndpoint) {
+export function printTokenScanHeader(tokenAddress, poolCount, rpcEndpoint, tvlFilter = null) {
   console.log('\n' + pc.bold(pc.cyan('='.repeat(72))));
   console.log(pc.bold(pc.cyan('  METEORA TOKEN POOLS & CREATORS EXPLORER')));
   console.log(pc.bold(pc.cyan('='.repeat(72))));
   console.log(`  ${pc.bold('Token Address :')} ${pc.yellow(tokenAddress)}`);
   console.log(`  ${pc.bold('Pools Found   :')} ${pc.green(pc.bold(String(poolCount)))}`);
+  if (tvlFilter?.minTvl != null) {
+    const skipped = tvlFilter.skipped > 0 ? pc.dim(` (${tvlFilter.skipped} skipped, total found ${tvlFilter.totalFound})`) : '';
+    console.log(`  ${pc.bold('Min TVL Filter:')} ${pc.green(`>= ${formatUsd(tvlFilter.minTvl)}`)}${skipped}`);
+  }
   console.log(`  ${pc.bold('RPC Endpoint  :')} ${pc.dim(rpcEndpoint)}`);
   console.log(pc.cyan('-'.repeat(72)) + '\n');
 }
@@ -124,10 +141,11 @@ export function renderTokenScanTable(entries) {
       pc.bold(pc.white('Pool Address')),
       pc.bold(pc.white('DEX')),
       pc.bold(pc.white('Pair')),
+      pc.bold(pc.white('TVL')),
       pc.bold(pc.white('Creator (Address By)')),
       pc.bold(pc.white('Status'))
     ],
-    colWidths: [5, 46, 18, 20, 46, 12],
+    colWidths: [5, 46, 18, 20, 10, 46, 12],
     style: {
       head: [],
       border: ['gray']
@@ -139,6 +157,7 @@ export function renderTokenScanTable(entries) {
     const poolAddr = pc.cyan(entry.poolAddress);
     const dex = pc.magenta(entry.dex || 'Meteora');
     const pair = pc.green(entry.pairName || 'Unknown');
+    const tvl = pc.white(formatUsd(entry.tvl));
     const creator = entry.resultItem?.address_by || 'Unknown';
     const creatorCell = creator === 'Unknown' || creator === 'Not Found'
       ? pc.red(creator)
@@ -147,7 +166,7 @@ export function renderTokenScanTable(entries) {
       ? pc.green('✓ SUCCESS')
       : pc.red('✗ FAILED');
 
-    table.push([num, poolAddr, dex, pair, creatorCell, status]);
+    table.push([num, poolAddr, dex, pair, tvl, creatorCell, status]);
   });
 
   return table.toString();

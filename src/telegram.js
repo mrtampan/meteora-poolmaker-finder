@@ -1,7 +1,8 @@
 // src/telegram.js
 import dotenv from 'dotenv';
 import pc from 'picocolors';
-import { isValidSolanaAddress, isValidGmgnUrl, decodeGmgnUrl } from './prompt.js';
+import { isValidSolanaAddress, isValidGmgnUrl, decodeGmgnUrl, extractTvlOption } from './prompt.js';
+import { formatUsd } from './ui.js';
 
 dotenv.config();
 
@@ -246,14 +247,15 @@ export class TelegramBotClient {
     }
   }
 
-  async handleScanCommand(chatId, target, onTokenScan) {
+  async handleScanCommand(chatId, target, onTokenScan, options = {}) {
+    const tvlNote = options?.tvl ? ` (min TVL ${formatUsd(options.tvl)})` : '';
     const loadingMsg = await this.sendMessage(
       chatId,
-      `⏳ <i>Fetching Meteora pools and creators for token <code>${escapeHtml(target)}</code>...</i>`
+      `⏳ <i>Fetching Meteora pools and creators for token <code>${escapeHtml(target)}</code>${escapeHtml(tvlNote)}...</i>`
     );
 
     try {
-      const result = await onTokenScan(target);
+      const result = await onTokenScan(target, options);
       if (result && result.pools && result.pools.length > 0) {
         const messages = formatTokenScanMessages(result);
         await this.deliverMessages(chatId, loadingMsg, messages);
@@ -338,23 +340,25 @@ export class TelegramBotClient {
         ``,
         `<b>Available Commands:</b>`,
         `<code>/scan &lt;tokenaddress&gt;</code> - Find all Meteora pools &amp; creators for a token (supports GMGN URL)`,
+        `<code>/scan &lt;tokenaddress&gt; --tvl 1k</code> - Minimum TVL filter in USD (default 10k, 0 disables, supports k/m/b)`,
         `<code>/pool &lt;pooladdress&gt;</code> - Find genesis transaction &amp; creator for a pool`,
         `<code>&lt;address|gmgn_url&gt;</code> - Auto-check address or decode GMGN token URL`,
         ``,
         `<b>Examples:</b>`,
-        `<code>/scan JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN</code>`,
+        `<code>/scan JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --tvl 1k</code>`,
         `<code>/pool xg71xrhn7MEj5akrZGteuYeiTLbBzyNCpBn69bRYd5a</code>`
       ].join('\n');
       await this.sendMessage(chatId, msg);
       return;
     }
 
-    // /scan <tokenaddress>
+    // /scan <tokenaddress> [--tvl <usd>]
     if (cleanText === '/scan' || cleanText.startsWith('/scan ')) {
-      const rawTarget = cleanText.replace(/^\/scan\s*/i, '').trim();
+      const rawArgs = cleanText.replace(/^\/scan\s*/i, '').trim();
+      const { target: rawTarget, minTvl } = extractTvlOption(rawArgs);
 
       if (!rawTarget) {
-        await this.sendMessage(chatId, `⚠️ <b>Warning: Token address is required!</b>\n\nFormat: <code>/scan &lt;tokenaddress&gt;</code>`);
+        await this.sendMessage(chatId, `⚠️ <b>Warning: Token address is required!</b>\n\nFormat: <code>/scan &lt;tokenaddress&gt; [--tvl 1k]</code>`);
         return;
       }
 
@@ -365,7 +369,8 @@ export class TelegramBotClient {
         return;
       }
 
-      await this.handleScanCommand(chatId, target, onTokenScan);
+      const scanOptions = minTvl !== null ? { tvl: minTvl } : {};
+      await this.handleScanCommand(chatId, target, onTokenScan, scanOptions);
       return;
     }
 

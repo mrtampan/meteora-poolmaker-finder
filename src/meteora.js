@@ -49,6 +49,7 @@ async function fetchDatapiPools(baseUrl, dexLabel, tokenAddress) {
         address: item.address,
         dex: dexLabel,
         pairName: item.name || `${baseToken?.symbol || 'Unknown'} / ${quoteToken?.symbol || 'Unknown'}`,
+        tvl: typeof item.tvl === 'number' ? item.tvl : null,
         baseToken: baseToken || null,
         quoteToken: quoteToken || null,
         url: `https://solscan.io/account/${item.address}`
