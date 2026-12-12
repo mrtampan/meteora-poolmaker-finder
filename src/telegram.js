@@ -284,40 +284,8 @@ export class TelegramBotClient {
     }
   }
 
-  async handleAddressCheck(chatId, target, { onTokenScan, onPoolScan }) {
-    const loadingMsg = await this.sendMessage(
-      chatId,
-      `⏳ <i>Checking address <code>${escapeHtml(target)}</code>...</i>`
-    );
-
-    try {
-      let tokenResult = null;
-      if (onTokenScan) {
-        try {
-          tokenResult = await onTokenScan(target);
-        } catch {
-          tokenResult = null;
-        }
-      }
-
-      if (tokenResult && tokenResult.pools && tokenResult.pools.length > 0) {
-        const messages = formatTokenScanMessages(tokenResult);
-        await this.deliverMessages(chatId, loadingMsg, messages);
-        return;
-      }
-
-      const poolResult = onPoolScan ? await onPoolScan(target) : null;
-      if (poolResult && poolResult.resultItem) {
-        const formatted = formatTelegramMessage(poolResult.resultItem, poolResult.poolInfo);
-        await this.deliverResponse(chatId, loadingMsg, formatted);
-        return;
-      }
-
-      const failMsg = `❌ <b>Failed:</b> No Meteora pools or genesis transaction found for <code>${escapeHtml(target)}</code>.`;
-      await this.deliverResponse(chatId, loadingMsg, failMsg);
-    } catch (err) {
-      await this.deliverResponse(chatId, loadingMsg, `❌ <b>Error:</b> ${escapeHtml(err.message)}`);
-    }
+  async handleAddressCheck(chatId, target, { onTokenScan }) {
+    await this.handleScanCommand(chatId, target, onTokenScan);
   }
 
   async handleMessage(message, handlers) {
@@ -342,7 +310,7 @@ export class TelegramBotClient {
         `<code>/scan &lt;tokenaddress&gt;</code> - Find all Meteora pools &amp; creators for a token (supports GMGN URL)`,
         `<code>/scan &lt;tokenaddress&gt; --tvl 1k</code> - Minimum TVL filter in USD (default 10k, 0 disables, supports k/m/b)`,
         `<code>/pool &lt;pooladdress&gt;</code> - Find genesis transaction &amp; creator for a pool`,
-        `<code>&lt;address|gmgn_url&gt;</code> - Auto-check address or decode GMGN token URL`,
+        `<code>&lt;tokenaddress|gmgn_url&gt;</code> - Paste directly (no command) for a default token scan`,
         ``,
         `<b>Examples:</b>`,
         `<code>/scan JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --tvl 1k</code>`,
@@ -392,15 +360,14 @@ export class TelegramBotClient {
       return;
     }
 
-    // GMGN URL pasted without /scan prefix -> decode token address and run token scan
+    // GMGN URL or direct token address pasted without command prefix -> default token scan
     if (isValidGmgnUrl(cleanText)) {
       await this.handleScanCommand(chatId, decodeGmgnUrl(cleanText), onTokenScan);
       return;
     }
 
-    // Direct address pasted without /scan or /pool prefix -> auto-check token or pool
     if (isValidSolanaAddress(cleanText)) {
-      await this.handleAddressCheck(chatId, cleanText, { onTokenScan, onPoolScan });
+      await this.handleScanCommand(chatId, cleanText, onTokenScan);
     }
   }
 }

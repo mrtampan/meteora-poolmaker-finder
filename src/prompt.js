@@ -235,33 +235,28 @@ export async function startInteractiveCli(handlers, options = {}) {
         continue;
       }
 
-      // GMGN token URL pasted without command prefix
-      if (isValidGmgnUrl(line)) {
-        const decodedGmgn = decodeGmgnUrl(line);
-        console.log(pc.blue(`\nℹ️  Detected GMGN URL, decoded token address: ${pc.bold(decodedGmgn)}`));
-        console.log(pc.blue(`ℹ️  Starting token scan...`));
+      // GMGN URL or direct token address pasted without command prefix -> default token scan
+      const { target: directRawTarget, minTvl: directMinTvl } = extractTvlOption(line);
+      const directDecodedGmgn = decodeGmgnUrl(directRawTarget);
+      const directTarget = directDecodedGmgn || directRawTarget;
+
+      if (directDecodedGmgn) {
+        console.log(pc.blue(`\nℹ️  Detected GMGN URL, decoded token address: ${pc.bold(directDecodedGmgn)}`));
+      }
+
+      if (directTarget && isValidSolanaAddress(directTarget)) {
+        console.log(pc.blue(`\nℹ️  Starting token scan...`));
         try {
-          await onTokenScan(decodedGmgn);
+          await onTokenScan(directTarget, directMinTvl !== null ? { tvl: directMinTvl } : {});
         } catch (err) {
           console.error(pc.red(`\n❌ Error while scanning token: ${err.message}\n`));
         }
         continue;
       }
 
-      // Direct address pasted without command prefix
-      if (isValidSolanaAddress(line)) {
-        console.log(pc.blue(`\nℹ️  Detected Solana address without /pool prefix, starting pool scan...`));
-        try {
-          await onPoolScan(line);
-        } catch (err) {
-          console.error(pc.red(`\n❌ Error while scanning: ${err.message}\n`));
-        }
-        continue;
-      }
-
       // Unrecognized input
       console.log(pc.red(`\n❌ Invalid command: "${line}"`));
-      console.log(pc.yellow(`   Type `) + pc.bold(pc.green('/scan <tokenaddress>')) + pc.yellow(` or `) + pc.bold(pc.cyan('/pool <pooladdress>')) + pc.yellow(`.`));
+      console.log(pc.yellow(`   Paste a token address or GMGN URL, or type `) + pc.bold(pc.green('/scan <tokenaddress>')) + pc.yellow(` / `) + pc.bold(pc.cyan('/pool <pooladdress>')) + pc.yellow(`.`));
       console.log(pc.dim(`   Type /help to view available commands.\n`));
     }
   } finally {

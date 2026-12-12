@@ -64,7 +64,7 @@ program
           process.exit(1);
         }
       } else {
-        poolTarget = cmd;
+        tokenTarget = cmd;
       }
     }
 

@@ -18,6 +18,7 @@ export function printWelcomeBanner(botUsername = null) {
   console.log(pc.white('  Type a command in terminal or Telegram:'));
   console.log(`    ${pc.bold(pc.green('/scan <tokenaddress>'))}  ${pc.white('- Scan Meteora pools for a token (or GMGN URL) & list creators')}`);
   console.log(`    ${pc.bold(pc.cyan('/pool <pooladdress>'))}   ${pc.white('- Scan initial genesis transaction & pool creator')}`);
+  console.log(`    ${pc.bold(pc.blue('<tokenaddress|gmgn_url>'))}  ${pc.white('- Paste directly (no command): default token scan')}`);
   console.log(`    ${pc.bold(pc.blue('/help'))}                 ${pc.dim('- Show command guide')}`);
   console.log(`    ${pc.bold(pc.magenta('/clear'))}                ${pc.dim('- Clear terminal screen')}`);
   console.log(`    ${pc.bold(pc.red('/exit'))}                 ${pc.dim('- Exit application')}`);
@@ -39,6 +40,10 @@ export function printHelp() {
   console.log(`      Scan a single Solana pool address to find its genesis transaction and creator.`);
   console.log(`      Scan results are automatically saved to ${pc.bold('state-data.json')}.`);
   console.log(`      Example: ${pc.dim('/pool xg71xrhn7MEj5akrZGteuYeiTLbBzyNCpBn69bRYd5a')}\n`);
+  console.log(`  ${pc.bold(pc.blue('<tokenaddress|gmgn_url>'))}`);
+  console.log(`      Paste a token address or GMGN URL directly (without /scan or /pool).`);
+  console.log(`      Defaults to a Meteora token pool scan. Optional ${pc.bold('--tvl <usd>')} filter is supported.`);
+  console.log(`      Example: ${pc.dim('JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --tvl 1k')}\n`);
   console.log(`  ${pc.bold(pc.magenta('/clear'))}`);
   console.log(`      Clear terminal screen.\n`);
   console.log(`  ${pc.bold(pc.red('/exit'))} or ${pc.bold(pc.red('/quit'))}`);
