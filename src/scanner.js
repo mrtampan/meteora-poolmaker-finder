@@ -17,7 +17,7 @@ import { formatResultItem, saveStateData } from "./exporter.js";
 import { isValidSolanaAddress, decodeGmgnUrl } from "./prompt.js";
 
 const TOKEN_SCAN_CONCURRENCY = 4;
-const DEFAULT_MIN_TVL = 1000;
+const DEFAULT_MIN_TVL = 100;
 
 /**
  * Executes a scan for a single pool address (/pool):
